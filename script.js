@@ -151,12 +151,9 @@
   function budgetsFor(month = getMonthKey()) { ensureMonth(month); return data.budgets[month]; }
   function totalAllocated(month = getMonthKey()) { return Object.values(budgetsFor(month)).reduce((total, amount) => total + Number(amount || 0), 0); }
   function availableBalance() {
-    const budgets = budgetsFor();
-    const expenses = recordsOfType("expense");
-    const otherUnspent = categories.filter(category => !category.kind).reduce((total, category) => total + Math.max(0, Number(budgets[category.name]) - sum(expenses.filter(item => item.category === category.name))), 0);
-    const savingsReserved = Math.max(Number(budgets.Savings) || 0, monthlyFundNet("Savings"));
-    const emergencyReserved = Math.max(Number(budgets["Emergency Fund"]) || 0, monthlyFundNet("Emergency Fund"));
-    return (Number(data.startingBalances[getMonthKey()]) || 0) + monthIncome() - monthExpenses() - savingsReserved - emergencyReserved - otherUnspent;
+    const fundNet = monthlyFundNet("Savings") + monthlyFundNet("Emergency Fund");
+    const balance = (Number(data.startingBalances[getMonthKey()]) || 0) + monthIncome() - monthExpenses() - fundNet;
+    return Math.max(0, balance);
   }
   function percent(used, budget) { return budget > 0 ? Math.max(0, used / budget * 100) : (used > 0 ? 100 : 0); }
   function formatDate(date) {
@@ -201,7 +198,10 @@
     $("#expenseTotal").textContent = money(expenses);
     $("#incomeCount").textContent = `${recordsOfType("income").length} income ${recordsOfType("income").length === 1 ? "entry" : "entries"}`;
     $("#expenseCount").textContent = `${recordsOfType("expense").length} expense ${recordsOfType("expense").length === 1 ? "entry" : "entries"}`;
-    $("#balanceMessage").textContent = availableBalance() < 0 ? "Your planned budget is above the money available." : allocation ? "Your unallocated money for this month." : "Set category budgets when you’re ready. Nothing is reserved yet.";
+    const remaining = availableBalance();
+    $("#balanceMessage").textContent = remaining === 0
+      ? (allocation ? "No remaining balance. Add income to increase it." : "No remaining balance.")
+      : "Your remaining cash after income, expenses, and fund activity.";
   }
   function paydayDate(day) { return `${getMonthKey()}-${String(day).padStart(2, "0")}`; }
   function paydayEntries(day) {
@@ -226,11 +226,11 @@
   function renderCategories() {
     const budgets = budgetsFor();
     $("#categoryGrid").innerHTML = categories.map(category => {
-      const allocation = Number(budgets[category.name]) || 0, used = usedFor(category.name), remaining = allocation - used, pct = percent(used, allocation);
+      const allocation = Number(budgets[category.name]) || 0, used = usedFor(category.name), remaining = Math.max(0, allocation - used), pct = percent(used, allocation);
       const fund = Boolean(category.kind), totalFund = fund ? fundBalance(category.name) : 0, target = Number(data.targets[category.name]) || 0;
-      const cardClass = `${fund ? category.kind : ""} ${remaining < 0 ? "over" : ""}`;
+      const cardClass = fund ? category.kind : "";
       const progressText = allocation ? `${Math.min(999, pct).toFixed(0)}% used` : (used ? "No budget set" : "No allocation");
-      return `<article class="category-card ${cardClass}"><div class="category-head"><span class="category-icon"><i data-lucide="${category.icon}"></i></span><strong class="category-title">${escapeHtml(category.name)}</strong><button class="budget-edit" data-edit-budget="${escapeHtml(category.name)}" title="Edit ${escapeHtml(category.name)} budget" aria-label="Edit ${escapeHtml(category.name)} budget"><i data-lucide="pencil"></i></button></div><div class="category-amounts"><strong>${money(used)} / ${money(allocation)}</strong><span>${fund ? "saved / budget" : "spent / budget"}</span></div><div class="category-progress"><span style="width:${Math.min(100, pct)}%"></span></div><div class="category-meta"><span class="${remaining < 0 ? "negative" : ""}">${remaining < 0 ? `${money(Math.abs(remaining))} over` : `${money(remaining)} remaining`}</span><span class="percent">${progressText}</span></div>${fund ? `<div class="fund-balance">Fund balance <b>${money(totalFund)}</b>${target > 0 ? ` · target ${money(target)}` : ""}</div>${target > 0 ? `<div class="target-progress"><span>Goal ${Math.min(100, totalFund / target * 100).toFixed(0)}%</span><i><b style="width:${Math.min(100, totalFund / target * 100)}%"></b></i></div>` : ""}<div class="fund-actions"><button class="fund-action" data-fund-action="${category.kind}-in" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="plus"></i>Contribute</button><button class="fund-action withdraw" data-fund-action="${category.kind}-out" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="arrow-up-right"></i>Withdraw</button></div>` : ""}</article>`;
+      return `<article class="category-card ${cardClass}"><div class="category-head"><span class="category-icon"><i data-lucide="${category.icon}"></i></span><strong class="category-title">${escapeHtml(category.name)}</strong><button class="budget-edit" data-edit-budget="${escapeHtml(category.name)}" title="Edit ${escapeHtml(category.name)} budget" aria-label="Edit ${escapeHtml(category.name)} budget"><i data-lucide="pencil"></i></button></div><div class="category-amounts"><strong>${money(used)} / ${money(allocation)}</strong><span>${fund ? "saved / budget" : "spent / budget"}</span></div><div class="category-progress"><span style="width:${Math.min(100, pct)}%"></span></div><div class="category-meta"><span>${money(remaining)} remaining</span><span class="percent">${progressText}</span></div>${fund ? `<div class="fund-balance">Fund balance <b>${money(totalFund)}</b>${target > 0 ? ` · target ${money(target)}` : ""}</div>${target > 0 ? `<div class="target-progress"><span>Goal ${Math.min(100, totalFund / target * 100).toFixed(0)}%</span><i><b style="width:${Math.min(100, totalFund / target * 100)}%"></b></i></div>` : ""}<div class="fund-actions"><button class="fund-action" data-fund-action="${category.kind}-in" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="plus"></i>Contribute</button><button class="fund-action withdraw" data-fund-action="${category.kind}-out" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="arrow-up-right"></i>Withdraw</button></div>` : ""}</article>`;
     }).join("");
   }
   function smallFlowRow(item, isExpense = false) {
