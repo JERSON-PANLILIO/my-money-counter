@@ -4,20 +4,17 @@
   const STORAGE_KEY = "my-money-counter-v2";
   const LEGACY_KEY = "mymoney-tracker-data-v1";
   const categories = [
-    { name: "Internet", budget: 0, icon: "wifi" },
-    { name: "Water", budget: 0, icon: "droplets" },
-    { name: "Motorcycle Gas", budget: 0, icon: "fuel" },
-    { name: "Food & School", budget: 0, icon: "utensils" },
-    { name: "Personal Expenses", budget: 0, icon: "shopping-bag" },
-    { name: "Savings", budget: 0, icon: "piggy-bank", kind: "savings" },
-    { name: "Emergency Fund", budget: 0, icon: "shield-plus", kind: "emergency" }
+    { name: "Internet", budget: 2000, icon: "wifi" },
+    { name: "Water", budget: 1000, icon: "droplets" },
+    { name: "Motorcycle Gas", budget: 1000, icon: "fuel" },
+    { name: "Food & School", budget: 3000, icon: "utensils" },
+    { name: "Personal Expenses", budget: 3000, icon: "shopping-bag" },
+    { name: "Savings", budget: 5000, icon: "piggy-bank", kind: "savings" },
+    { name: "Emergency Fund", budget: 3000, icon: "shield-plus", kind: "emergency" }
   ];
-  const previousPresetBudgets = {
-    Internet: 2000, Water: 1000, "Motorcycle Gas": 1000,
-    "Food & School": 3000, "Personal Expenses": 3000, Savings: 5000, "Emergency Fund": 3000
-  };
   const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  const defaultData = { transactions: [], startingBalances: {}, budgets: {}, targets: { Savings: 0, "Emergency Fund": 0 } };
+  const defaultMonthlyBudgets = Object.fromEntries(categories.map(category => [category.name, category.budget]));
+  const defaultData = { transactions: [], startingBalances: {}, budgets: {}, budgetRatesVersion: 1, targets: { Savings: 0, "Emergency Fund": 0 } };
   let data = loadData();
   let selectedMonth = monthKey(new Date());
   let confirmCallback = null;
@@ -53,8 +50,7 @@
     if (!budgets || typeof budgets !== "object") return result;
     for (const [month, list] of Object.entries(budgets)) {
       if (list && typeof list === "object" && !Array.isArray(list)) {
-        const isPreviousPreset = categories.every(category => Number(list[category.name]) === previousPresetBudgets[category.name]);
-        result[month] = Object.fromEntries(categories.map(category => [category.name, isPreviousPreset ? 0 : Math.max(0, Number(list[category.name]) || 0)]));
+        result[month] = Object.fromEntries(categories.map(category => [category.name, Math.max(0, Number(list[category.name]) || 0)]));
       }
     }
     return result;
@@ -87,11 +83,21 @@
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
+        const budgets = normalizeBudgetMap(parsed.budgets);
+        if (parsed.budgetRatesVersion !== 1) {
+          for (const monthBudgets of Object.values(budgets)) {
+            for (const category of categories) {
+              if (Number(monthBudgets[category.name]) === 0) {
+                monthBudgets[category.name] = defaultMonthlyBudgets[category.name];
+              }
+            }
+          }
+        }
         return {
-          ...structuredClone(defaultData), ...parsed,
+          ...structuredClone(defaultData), ...parsed, budgetRatesVersion: 1,
           transactions: Array.isArray(parsed.transactions) ? parsed.transactions.filter(validTransaction) : [],
           startingBalances: parsed.startingBalances && typeof parsed.startingBalances === "object" ? parsed.startingBalances : {},
-          budgets: normalizeBudgetMap(parsed.budgets),
+          budgets,
           targets: { ...defaultData.targets, ...(parsed.targets || {}) }
         };
       }
@@ -124,7 +130,13 @@
     setTimeout(() => toast.remove(), 3200);
   }
   function ensureMonth(month = getMonthKey()) {
-    if (!data.budgets[month]) data.budgets[month] = Object.fromEntries(categories.map(category => [category.name, 0]));
+    if (!data.budgets[month]) {
+      const previousMonth = Object.keys(data.budgets).filter(existingMonth => existingMonth < month).sort().pop();
+      data.budgets[month] = Object.fromEntries(categories.map(category => [
+        category.name,
+        previousMonth ? Number(data.budgets[previousMonth][category.name]) || 0 : category.budget
+      ]));
+    }
     if (data.startingBalances[month] === undefined) data.startingBalances[month] = 0;
   }
   function monthTransactions(month = getMonthKey()) {
@@ -228,7 +240,7 @@
     $("#categoryGrid").innerHTML = categories.map(category => {
       const allocation = Number(budgets[category.name]) || 0, used = usedFor(category.name), remaining = Math.max(0, allocation - used), pct = percent(used, allocation);
       const fund = Boolean(category.kind), totalFund = fund ? fundBalance(category.name) : 0, target = Number(data.targets[category.name]) || 0;
-      const cardClass = fund ? category.kind : "";
+      const cardClass = `${fund ? category.kind : ""} ${used > allocation ? "over" : ""}`;
       const progressText = allocation ? `${Math.min(999, pct).toFixed(0)}% used` : (used ? "No budget set" : "No allocation");
       return `<article class="category-card ${cardClass}"><div class="category-head"><span class="category-icon"><i data-lucide="${category.icon}"></i></span><strong class="category-title">${escapeHtml(category.name)}</strong><button class="budget-edit" data-edit-budget="${escapeHtml(category.name)}" title="Edit ${escapeHtml(category.name)} budget" aria-label="Edit ${escapeHtml(category.name)} budget"><i data-lucide="pencil"></i></button></div><div class="category-amounts"><strong>${money(used)} / ${money(allocation)}</strong><span>${fund ? "saved / budget" : "spent / budget"}</span></div><div class="category-progress"><span style="width:${Math.min(100, pct)}%"></span></div><div class="category-meta"><span>${money(remaining)} remaining</span><span class="percent">${progressText}</span></div>${fund ? `<div class="fund-balance">Fund balance <b>${money(totalFund)}</b>${target > 0 ? ` · target ${money(target)}` : ""}</div>${target > 0 ? `<div class="target-progress"><span>Goal ${Math.min(100, totalFund / target * 100).toFixed(0)}%</span><i><b style="width:${Math.min(100, totalFund / target * 100)}%"></b></i></div>` : ""}<div class="fund-actions"><button class="fund-action" data-fund-action="${category.kind}-in" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="plus"></i>Contribute</button><button class="fund-action withdraw" data-fund-action="${category.kind}-out" data-fund-category="${escapeHtml(category.name)}"><i data-lucide="arrow-up-right"></i>Withdraw</button></div>` : ""}</article>`;
     }).join("");
@@ -465,7 +477,7 @@
   $("#newMonth").addEventListener("click", () => {
     const [year, month] = getMonthKey().split("-").map(Number);
     selectedMonth = monthKey(new Date(year, month, 1));
-    ensureMonth(); render(); notify(`Started ${monthNames[Number(selectedMonth.slice(5)) - 1]} with a fresh budget.`);
+    ensureMonth(); render(); notify(`Started ${monthNames[Number(selectedMonth.slice(5)) - 1]} with category budgets carried over.`);
   });
   $("#resetMonth").addEventListener("click", () => showConfirm(`Clear this month's income, expenses, fund activity, and starting balance? Budgets and previous months will be kept.`, () => {
     data.transactions = data.transactions.filter(item => item.date.slice(0, 7) !== getMonthKey());
